@@ -1,0 +1,129 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>HL Radar · BTC/ETH 5m</title>
+<style>
+:root{--bg:#0b0e13;--c:#141922;--t:#e8ecf2;--m:#7d8798;--g:#22c55e;--r:#ef4444;--y:#eab308}
+@media(prefers-color-scheme:light){:root{--bg:#f4f6f9;--c:#fff;--t:#111827;--m:#6b7280}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--t);font:14px/1.4 system-ui,sans-serif;padding:12px;max-width:980px;margin:auto}
+header{display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between;margin-bottom:10px}
+h1{font-size:16px;margin:0;letter-spacing:.5px}.src{color:var(--m);font-size:12px}
+.lamps{display:flex;gap:14px;align-items:center;font-variant-numeric:tabular-nums}
+.l{display:inline-block;width:11px;height:11px;border-radius:50%;background:var(--m);margin-right:5px;vertical-align:middle}
+.l.ok{background:var(--g);box-shadow:0 0 8px var(--g)}.l.warn{background:var(--y)}.l.bad{background:var(--r)}
+.l.p{animation:p .6s}@keyframes p{0%{transform:scale(2.2)}100%{transform:scale(1)}}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:12px}
+.card{background:var(--c);border-radius:16px;padding:14px;box-shadow:0 1px 8px #0003}
+.top{display:flex;justify-content:space-between;align-items:baseline}.top b{font-size:20px}.px{font-size:22px;font-variant-numeric:tabular-nums}
+.g{text-align:center;margin:4px 0}svg{width:200px;max-width:70%}.need{transition:transform .8s cubic-bezier(.3,1.5,.5,1);transform-origin:100px 100px}
+.v{font-size:24px;font-weight:700;text-align:center}.v.UP{color:var(--g)}.v.DOWN{color:var(--r)}.v.NEUTRAL{color:var(--m)}
+.sub{text-align:center;color:var(--m);font-size:12px;margin-bottom:8px}
+.r{display:grid;grid-template-columns:92px 1fr 24px 52px;gap:6px;padding:5px 0;border-top:1px solid #8883;align-items:center}
+.r span{color:var(--m)}.r b{font-weight:500;font-size:13px}.r em{text-align:right;font-style:normal;font-variant-numeric:tabular-nums}
+.up{color:var(--g)}.dn{color:var(--r)}.nu{color:var(--m)}
+.w{color:var(--y);font-size:12px;margin-top:6px}.box{margin-top:12px}
+button{background:var(--c);color:var(--t);border:1px solid #8884;border-radius:8px;padding:6px 10px;cursor:pointer}
+.foot{color:var(--m);font-size:11px;margin-top:12px}
+</style></head><body>
+<header>
+ <div><h1>◈ HL RADAR · forecast: NEXT 5 MIN</h1>
+ <div class="src">Source: <b>Hyperliquid</b> perps (api.hyperliquid.xyz · USDC-margined, NOT Binance)</div></div>
+ <div class="lamps"><span><i class="l" id="l1"></i>REST <b id="a1">–</b>s</span><span><i class="l" id="l2"></i>WS <b id="a2">–</b>s</span><span>Data age: <b id="age">–</b>s</span></div>
+</header>
+<div class="grid" id="cards"></div>
+<div class="card box" id="rel"></div>
+<div class="card box"><b>Scoreboard (5-min check of each forecast)</b><div id="sb" style="margin-top:6px"></div>
+ <div style="margin-top:8px;display:flex;gap:8px"><button id="csv">Export CSV</button><button id="rst">Reset log</button></div></div>
+<div class="foot">Forecast = weighted score of 7 signals, refreshed every 5s (data valid ≈15s). Score is NOT a calibrated probability – judge it by the scoreboard. Not financial advice. Fees ≈0.09% round-trip at base taker tier (check yours).</div>
+<script>
+//#ENGINE-START
+const clamp=(x,a=-1,b=1)=>Math.max(a,Math.min(b,x)),pct=(a,b)=>b?(a-b)/b*100:0,th=Math.tanh;
+const at=(arr,ms,now,tol=1.6)=>{let r=null;for(const p of arr){if(p.t<=now-ms)r=p;else break}return r&&now-r.t<=ms*tol?r:null};
+const ret=(st,ms,now)=>{const p=at(st.px,ms,now);return p?pct(st.mid,p.v):0};
+function stats(st){const cl=st.candles.slice(-31).map(c=>c.c),rs=[];
+ for(let i=1;i<cl.length;i++)rs.push(Math.log(cl[i]/cl[i-1])*100);
+ const n=rs.length||1,m=rs.reduce((a,b)=>a+b,0)/n,sd=Math.sqrt(rs.reduce((a,b)=>a+(b-m)**2,0)/n);
+ let g=0,l=0;for(let i=Math.max(1,cl.length-14);i<cl.length;i++){const d=cl[i]-cl[i-1];d>0?g+=d:l-=d}
+ const rsi=cl.length>14?(l===0?100:100-100/(1+g/l)):50;let pv=0,v=0;
+ for(const c of st.candles.slice(-30)){pv+=(c.h+c.l+c.c)/3*c.v;v+=c.v}
+ return{sig1:Math.max(sd,.01),sig5:Math.max(sd*Math.sqrt(5),.03),rsi,vwap:v?pv/v:st.mid}}
+const sg=x=>(x>=0?'+':'')+x.toFixed(3)+'%';
+function analyze(st,ot,now){
+ const k=stats(st),r5=ret(st,3e5,now),r1=ret(st,6e4,now),or5=ot?ret(ot,3e5,now):0,osg=ot?stats(ot).sig5:1;
+ const o0=at(st.oi,3e5,now),oi5=o0&&st.oi.length?pct(st.oi[st.oi.length-1].v,o0.v):null,S=[];
+ let s=0,t='warm-up (~5 min)';
+ if(oi5!==null){s=th(r5/k.sig5)*(oi5>.02?1:oi5<-.02?.35:.6);t='OI '+sg(oi5)+' · px '+sg(r5)}
+ S.push({n:'OI × Price',v:t,s,w:.25});
+ let b5=0,s5=0,b1=0,s1=0;for(const x of st.trades){const n=x.px*x.sz,a=now-x.t;if(a<=3e5){x.b?b5+=n:s5+=n;if(a<=6e4)x.b?b1+=n:s1+=n}}
+ const q5=b5+s5?(b5-s5)/(b5+s5):0,q1=b1+s1?(b1-s1)/(b1+s1):0;
+ S.push({n:'Taker flow CVD',v:`5m ${(q5*100).toFixed(0)}% · 1m ${(q1*100).toFixed(0)}%`,s:clamp(q5/.25)*.6+clamp(q1/.35)*.4,w:.25});
+ const ob=st.ob.filter(x=>now-x.t<=3e4),im=ob.length?ob.reduce((a,x)=>a+x.v,0)/ob.length:0;
+ S.push({n:'Book imbalance',v:`bid/ask ${(im*100).toFixed(0)}% (10 lvl, 30s avg)`,s:clamp(im/.4),w:.15});
+ const dv=pct(st.mid,k.vwap);let sm=th(dv/k.sig5)*.5+th(r1/k.sig1)*.5;if(k.rsi>80)sm-=.4;if(k.rsi<20)sm+=.4;
+ S.push({n:'Momentum/VWAP',v:`vs VWAP ${sg(dv)} · RSI ${k.rsi.toFixed(0)}`,s:clamp(sm),w:.15});
+ S.push({n:'Premium',v:(st.prem*100).toFixed(4)+'% (mark vs oracle)',s:clamp(st.prem/.0004),w:.08});
+ S.push({n:'Funding (contra)',v:(st.fund*100).toFixed(4)+'% /h',s:-th((st.fund-1.25e-5)/4e-5),w:.04});
+ S.push({n:'Cross-asset',v:ot?'other 5m '+sg(or5):'–',s:th(or5/osg),w:.08});
+ const tot=S.reduce((a,x)=>a+x.s*x.w,0),dir=tot>0?1:-1;let aw=0,tw=0;
+ for(const x of S)if(Math.abs(x.s)>.1){tw+=x.w;if(Math.sign(x.s)===dir)aw+=x.w}
+ const agree=tw?aw/tw*100:0,sp=st.ask&&st.bid?(st.ask-st.bid)/st.mid*1e4:0,W=[];
+ if(now-st.bookT>8e3)W.push('order-book feed stale');
+ if(k.sig5<.05)W.push('low volatility: 5m move may be < fees');
+ if(sp>3)W.push('wide spread '+sp.toFixed(1)+'bp');
+ if(oi5===null)W.push('OI warm-up: first ~5 min');
+ let d=Math.abs(tot)<.2?'NEUTRAL':tot>0?'UP':'DOWN';
+ if(d!=='NEUTRAL'&&(agree<60||W.some(x=>x.includes('stale'))))d='NEUTRAL',W.push('signals conflict → no edge');
+ return{S,tot,agree,d,W,r5,sp}}
+//#ENGINE-END
+const API='https://api.hyperliquid.xyz/info',WSU='wss://api.hyperliquid.xyz/ws',C=['BTC','ETH'],$=id=>document.getElementById(id);
+const ST={};C.forEach(c=>ST[c]={oi:[],px:[],mid:0,mark:0,fund:0,prem:0,ob:[],trades:[],candles:[],bid:0,ask:0,bookT:0});
+let ctxT=0,wsT=0,err='',preds=[],lastLog=0;
+try{preds=JSON.parse(localStorage.hl_preds||'[]');const o=JSON.parse(localStorage.hl_oi||'{}');C.forEach(c=>{ST[c].oi=(o[c]||[]).filter(p=>Date.now()-p.t<12e5)})}catch(e){}
+const save=()=>{try{localStorage.hl_preds=JSON.stringify(preds.slice(-9000));localStorage.hl_oi=JSON.stringify(Object.fromEntries(C.map(c=>[c,ST[c].oi])))}catch(e){}};
+const post=async b=>{const r=await fetch(API,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b)});if(!r.ok)throw new Error('HTTP '+r.status);return r.json()};
+const pulse=id=>{const e=$(id);e.classList.remove('p');void e.offsetWidth;e.classList.add('p')};
+async function pollCtx(){try{const[m,x]=await post({type:'metaAndAssetCtxs'}),now=Date.now();
+ m.universe.forEach((u,i)=>{const s=ST[u.name];if(!s)return;const c=x[i];s.mark=+c.markPx;s.fund=+c.funding;s.prem=+c.premium;
+  if(now-s.bookT>8e3)s.mid=+c.midPx;s.oi.push({t:now,v:+c.openInterest});s.oi=s.oi.filter(p=>now-p.t<12e5);
+  if(s.mid)s.px.push({t:now,v:s.mid});s.px=s.px.filter(p=>now-p.t<12e5)});
+ ctxT=now;err='';pulse('l1');save()}catch(e){err='REST error: '+e.message}setTimeout(pollCtx,err?15e3:5e3)}
+async function pollCandles(){try{const now=Date.now();
+ const rs=await Promise.all(C.map(c=>post({type:'candleSnapshot',req:{coin:c,interval:'1m',startTime:now-46*6e4,endTime:now}})));
+ rs.forEach((a,i)=>{const s=ST[C[i]];s.candles=a.map(k=>({t:k.t,T:k.T,o:+k.o,h:+k.h,l:+k.l,c:+k.c,v:+k.v}));
+  if(s.px.length<3){const seed=s.candles.map(k=>({t:k.T,v:k.c})).filter(p=>p.t<now-1e4);s.px=seed.concat(s.px)}if(!s.mid&&s.candles.length)s.mid=s.candles.at(-1).c})}catch(e){err='Candle error: '+e.message}setTimeout(pollCandles,3e4)}
+function conn(){const ws=new WebSocket(WSU);
+ ws.onopen=()=>C.forEach(c=>['l2Book','trades'].forEach(t=>ws.send(JSON.stringify({method:'subscribe',subscription:{type:t,coin:c}}))));
+ ws.onmessage=e=>{const m=JSON.parse(e.data),now=Date.now();wsT=now;const d=m.data;
+  if(m.channel==='l2Book'&&ST[d.coin]){const s=ST[d.coin],B=d.levels[0],A=d.levels[1];if(!B.length||!A.length)return;
+   const f=L=>L.slice(0,10).reduce((a,x)=>a+ +x.px* +x.sz,0),b=f(B),a=f(A);
+   s.ob.push({t:now,v:(b-a)/(b+a)});s.ob=s.ob.filter(p=>now-p.t<6e4);s.bid=+B[0].px;s.ask=+A[0].px;s.mid=(s.bid+s.ask)/2;s.bookT=now}
+  if(m.channel==='trades')for(const x of d){const s=ST[x.coin];if(!s)continue;s.trades.push({t:x.time,px:+x.px,sz:+x.sz,b:x.side==='B'});s.trades=s.trades.filter(p=>now-p.t<36e4)}};
+ ws.onclose=()=>setTimeout(conn,2e3);ws.onerror=()=>ws.close();setInterval(()=>ws.readyState===1&&ws.send('{"method":"ping"}'),3e4)}
+const cls=s=>s>.15?'up':s<-.15?'dn':'nu',arw=s=>s>.15?'▲':s<-.15?'▼':'▬';
+const fmt=n=>n.toLocaleString('en',{maximumFractionDigits:n<100?3:1});
+function render(){const now=Date.now(),A={};let h='';
+ C.forEach(c=>A[c]=analyze(ST[c],ST[C[1-C.indexOf(c)]],now));
+ C.forEach(c=>{const s=ST[c],a=A[c],o=s.oi.at(-1);
+  const rows=a.S.map(x=>`<div class=r><span>${x.n}</span><b>${x.v}</b><i class=${cls(x.s)}>${arw(x.s)}</i><em class=${cls(x.s)}>${(x.s*100).toFixed(0)}%</em></div>`).join('');
+  h+=`<div class=card><div class=top><b>${c}-PERP</b><span class=px>${fmt(s.mid)}</span></div>
+  <div class=g><svg viewBox="0 0 200 110"><path d="M10 100A90 90 0 0 1 70 16" stroke="#ef4444" stroke-width="10" fill="none"/><path d="M70 16A90 90 0 0 1 130 16" stroke="#7d8798" stroke-width="10" fill="none"/><path d="M130 16A90 90 0 0 1 190 100" stroke="#22c55e" stroke-width="10" fill="none"/>
+  <g class=need style="transform:rotate(${clamp(a.tot*2.5,-1,1)*80}deg)"><line x1=100 y1=100 x2=100 y2=28 stroke="currentColor" stroke-width=3 stroke-linecap=round /><circle cx=100 cy=100 r=6 fill="currentColor"/></g></svg></div>
+  <div class="v ${a.d}">${a.d==='UP'?'▲ UP':a.d==='DOWN'?'▼ DOWN':'▬ NO EDGE'}</div>
+  <div class=sub>next 5 min · score ${(a.tot*100).toFixed(0)} · agreement ${a.agree.toFixed(0)}% · spread ${a.sp.toFixed(2)}bp</div>
+  <div class=r><span>Open Interest</span><b>${o?fmt(o.v*s.mark/1e6)+'M USD':'–'}</b><i></i><em></em></div>${rows}
+  ${a.W.map(w=>`<div class=w>⚠ ${w}</div>`).join('')}</div>`});
+ $('cards').innerHTML=h;
+ const b=ST.BTC,e=ST.ETH,rel=A.ETH.r5-A.BTC.r5;
+ $('rel').innerHTML=`<b>ETH/BTC ratio</b> ${b.mid?(e.mid/b.mid).toFixed(5):'–'} · 5m relative: <b class=${cls(rel*5)}>${arw(rel*5)} ${sg(rel)}</b> <span class=src>(${rel>0?'ETH stronger':'BTC stronger'}; informational, no ETH/BTC perp on Hyperliquid)</span>`;
+ const a1=(now-ctxT)/1e3,a2=(now-wsT)/1e3,L=(id,a,x,y)=>{$(id).className='l '+(a<x?'ok':a<y?'warn':'bad')};
+ $('a1').textContent=ctxT?a1.toFixed(0):'–';$('a2').textContent=wsT?a2.toFixed(0):'–';$('age').textContent=ctxT&&wsT?Math.max(a1,a2).toFixed(0):'–';
+ L('l1',a1,8,20);L('l2',a2,5,15);if(err)$('age').textContent+=' ⚠ '+err;
+ const fresh=a1<20&&a2<15;
+ if(fresh&&now-lastLog>=6e4&&A.BTC.W.every(w=>!w.includes('warm'))){lastLog=now;C.forEach(c=>preds.push({t:now,c,d:A[c].d,s:+A[c].tot.toFixed(3),p:ST[c].mid,r:null}))}
+ preds.forEach(p=>{if(p.r===null&&now>=p.t+3e5){const late=now-p.t-3e5;p.r=late>9e4?'exp':+pct(ST[p.c].mid,p.p).toFixed(4)}});
+ $('sb').innerHTML=C.map(c=>{const d=preds.filter(p=>p.c===c&&p.d!=='NEUTRAL'&&typeof p.r==='number'),n=d.length,
+  win=d.filter(p=>p.d==='UP'?p.r>0:p.r<0),net=d.filter(p=>(p.d==='UP'?p.r:-p.r)>.09);
+  return `<div>${c}: ${n} scored calls · hit-rate <b>${n?(win.length/n*100).toFixed(1):'–'}%</b> · beats fees <b>${n?(net.length/n*100).toFixed(1):'–'}%</b> · NO-EDGE logged ${preds.filter(p=>p.c===c&&p.d==='NEUTRAL').length}</div>`}).join('')}
+$('csv').onclick=()=>{const t='time,coin,dir,score,price,ret5m_pct\n'+preds.map(p=>[new Date(p.t).toISOString(),p.c,p.d,p.s,p.p,p.r].join(',')).join('\n'),u=URL.createObjectURL(new Blob([t],{type:'text/csv'})),a=document.createElement('a');a.href=u;a.download='hl_radar_log.csv';a.click()};
+$('rst').onclick=()=>{if(confirm('Delete log?')){preds=[];save()}};
+pollCtx();pollCandles();conn();setInterval(render,1e3);setInterval(save,3e4);
+</script></body></html>
